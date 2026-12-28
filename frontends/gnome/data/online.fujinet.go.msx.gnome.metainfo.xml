@@ -51,6 +51,13 @@
   </developer>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.8.1" date="2026-12-28">
+      <description>
+        <p>
+          macOS: Settings is in the app menu and laid out again, with Machine and FujiNet panes chosen from its toolbar. The MSX model can be picked there as well as in the Machine menu.
+        </p>
+      </description>
+    </release>
     <release version="0.8.0" date="2026-11-16">
       <description>
         <p>
