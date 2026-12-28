@@ -130,6 +130,20 @@ jobs:
         working-directory: build
         run: ctest --output-on-failure -E '^(debugger_test|vdp_test|boot_smoke|fujinet_smoke|machine_switch_test|rpc_test|external_smoke|openmsx_hooks_test|vidtab_live|engine)$'
 
+      - name: Settings test, in full
+        if: always()
+        working-directory: build
+        run: ctest -R '^settings$' -V
+
+      # What the Settings window looks like, for whoever has no Mac.
+      - name: Upload the Settings pictures
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: macos-settings-pictures
+          path: build/settings-pictures
+          if-no-files-found: warn
+
       # The app is built for x86_64 above and tested; this builds the arm64 half
       # (openMSX with its own static third-party chain, cross-compiled; it cannot run
       # on this Intel runner) and merges it into the same bundle. The x86_64 work

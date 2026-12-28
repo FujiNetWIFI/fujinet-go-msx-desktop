@@ -8,8 +8,8 @@
  * line-for-line: MSX has no CoCo-style TV-input/Artifact-Colour/CPU radio
  * menus, and no configurable aspect_mode/smooth_scaling settings at all --
  * openMSX's own FrameSource::getLinePtr640_480() fixes the frame geometry
- * before msxsession ever sees it (see DisplayView.m), so the only settings
- * window is the FujiNet one, and there is no WKWebView either: FujiNet
+ * before msxsession ever sees it (see DisplayView.m), so SettingsWindow.m has
+ * a Machine and a FujiNet pane, and there is no WKWebView either: FujiNet
  * Configuration opens the system browser (msxsession_fujinet_webui_url), matching the
  * GNOME frontend's own GtkUriLauncher choice -- neither sibling embeds a
  * web view for this yet. Machine is a fixed 3-entry radio group
@@ -25,6 +25,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #import "DisplayView.h"
+#import "SettingsWindow.h"
 #import "help/HelpWindow.h"
 #import "debugger/DebuggerWindow.h"
 
@@ -65,9 +66,8 @@ static NSInteger machineIndex(const char *machineId)
     NSWindow *_logWindow;
     NSTextView *_logView;
     NSTimer *_logTimer;
-    NSWindow *_settingsWindow;
-    NSTextField *_externalField;
-    BOOL _sessionDirty;
+    MsxSettingsWindow *_settings;
+    BOOL _terminating;
 }
 
 - (instancetype)initWithSession:(msxsession *)session
@@ -99,10 +99,16 @@ static NSInteger machineIndex(const char *machineId)
 
 - (void)selectMachine:(NSMenuItem *)sender
 {
-    NSInteger idx = sender.tag;
+    [self runMachine:sender.tag];
+}
+
+/* The Machine menu's choice, or the Settings window's. */
+- (void)runMachine:(NSInteger)idx
+{
     if (idx < 0 || (NSUInteger)idx >= kMachineCount)
         return;
     msxsession_set_machine(_session, kMachines[idx].id);
+    _settings.machine = idx;
     [self buildMenus];
 }
 
@@ -228,132 +234,30 @@ static NSInteger machineIndex(const char *machineId)
     [DebuggerWindow toggleForSession:_session];
 }
 
-/* ---- preferences -------------------------------------------------------- */
+/* ---- settings ------------------------------------------------------------ */
 
-/* The FujiNet section only: use the built-in FujiNet, or an external one at
- * host:port. Values write straight through to the shared settings store, the
- * same keys as the GNOME and KDE frontends; the session restarts when the
- * window closes. */
-
-- (void)externalToggled:(NSButton *)sender
-{
-    const int on = sender.state == NSControlStateValueOn ? 1 : 0;
-    _externalField.enabled = on != 0;
-    if (msxsession_get_int(_session, "fujinet_external", 0) == on)
-        return;
-    msxsession_set_int(_session, "fujinet_external", on);
-    _sessionDirty = YES;
-}
-
-/* The address field: valid text (or none, meaning 127.0.0.1:65505) is
- * saved; anything else is shown in red and not saved. */
-- (void)externalAddrChanged:(id)sender
-{
-    NSTextField *field = sender;
-    NSString *text = [field.stringValue
-        stringByTrimmingCharactersInSet:NSCharacterSet
-                                            .whitespaceAndNewlineCharacterSet];
-    char host[128];
-    int port;
-    if (msxsession_parse_hostport(text.UTF8String, host, sizeof host,
-                                  &port) != 0) {
-        field.textColor = NSColor.systemRedColor;
-        return;
-    }
-    field.textColor = NSColor.controlTextColor;
-    if (strcmp(msxsession_get_str(_session, "fujinet_external_addr", ""),
-               text.UTF8String) == 0)
-        return;
-    msxsession_set_str(_session, "fujinet_external_addr", text.UTF8String);
-    _sessionDirty = YES;
-}
-
-- (void)showFujiNetPrefs:(id)sender
+- (void)showSettings:(id)sender
 {
     (void)sender;
-    if (_settingsWindow) {
-        [_settingsWindow makeKeyAndOrderFront:nil];
-        return;
+    if (!_settings) {
+        NSMutableArray<NSString *> *machines = [NSMutableArray array];
+        for (NSUInteger i = 0; i < kMachineCount; i++)
+            [machines addObject:@(kMachines[i].label)];
+        __weak AppDelegate *weakSelf = self;
+        _settings = [[MsxSettingsWindow alloc] initWithSession:_session machines:machines];
+        _settings.onMachine = ^(NSInteger picked) { [weakSelf runMachine:picked]; };
+        _settings.onWebUI = ^{ [weakSelf showFujiNetConfig:nil]; };
+        _settings.onRestart = ^{ [weakSelf settingsChanged]; };
     }
-
-    NSButton *box = [NSButton checkboxWithTitle:@""
-                                         target:self
-                                         action:@selector(externalToggled:)];
-    box.state = msxsession_get_int(_session, "fujinet_external", 0)
-                    ? NSControlStateValueOn
-                    : NSControlStateValueOff;
-    _externalField = [NSTextField textFieldWithString:@(
-        msxsession_get_str(_session, "fujinet_external_addr", ""))];
-    _externalField.placeholderString = @"127.0.0.1:65505";
-    _externalField.preferredMaxLayoutWidth = 240;
-    _externalField.enabled = box.state == NSControlStateValueOn;
-    _externalField.target = self;
-    _externalField.action = @selector(externalAddrChanged:);
-    [_externalField.cell setSendsActionOnEndEditing:YES];
-
-    NSTextField *title = [NSTextField labelWithString:@"FujiNet"];
-    title.font = [NSFont boldSystemFontOfSize:NSFont.systemFontSize];
-    NSArray<NSArray<NSView *> *> *rows = @[
-        @[ title, [NSTextField labelWithString:@""] ],
-        @[ [NSTextField labelWithString:@"Use external FujiNet"], box ],
-        @[ [NSTextField labelWithString:@"Address:port"], _externalField ],
-    ];
-    NSGridView *grid = [NSGridView gridViewWithViews:rows];
-    grid.rowSpacing = 8;
-    grid.columnSpacing = 12;
-    [grid columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
-
-    NSTextField *note = [NSTextField
-        labelWithString:@"Skips the built-in FujiNet and connects to another "
-                        @"instance already running.\nUse its [BOIP] listen "
-                        @"port (65505 by default). The session restarts "
-                        @"when this window closes."];
-    note.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
-    note.textColor = NSColor.secondaryLabelColor;
-
-    NSStackView *root = [NSStackView stackViewWithViews:@[ grid, note ]];
-    root.orientation = NSUserInterfaceLayoutOrientationVertical;
-    root.alignment = NSLayoutAttributeLeading;
-    root.spacing = 12;
-    root.edgeInsets = NSEdgeInsetsMake(16, 16, 16, 16);
-
-    _settingsWindow = [[NSWindow alloc]
-        initWithContentRect:NSMakeRect(0, 0, 460, 180)
-                  styleMask:NSWindowStyleMaskTitled |
-                            NSWindowStyleMaskClosable |
-                            NSWindowStyleMaskMiniaturizable
-                    backing:NSBackingStoreBuffered
-                      defer:NO];
-    _settingsWindow.title = @"FujiNet Preferences";
-    _settingsWindow.releasedWhenClosed = NO;
-    _settingsWindow.delegate = self;
-    {
-        /* the settings over a strip with the Help button */
-        NSButton *helpBtn = MsxHelpButton(@"prefs/FujiNet");
-        NSStackView *wrap = [NSStackView stackViewWithViews:@[root, helpBtn]];
-        wrap.orientation = NSUserInterfaceLayoutOrientationVertical;
-        wrap.alignment = NSLayoutAttributeLeading;
-        wrap.edgeInsets = NSEdgeInsetsMake(0, 16, 12, 16);
-        _settingsWindow.contentView = wrap;
-        MsxSetHelpContext(_settingsWindow, @"prefs/FujiNet");
-    }
-    [_settingsWindow center];
-    [_settingsWindow makeKeyAndOrderFront:nil];
+    _settings.machine = machineIndex(msxsession_machine(_session));
+    [_settings show];
 }
 
-/* Options are collected while the window is open and applied in one restart
- * when it closes. */
-- (void)windowWillClose:(NSNotification *)note
+/* The window closed after a change that needs it. */
+- (void)settingsChanged
 {
-    if (note.object != _settingsWindow)
-        return;
-    [_settingsWindow makeFirstResponder:nil]; /* commit a field edit */
-    _settingsWindow = nil;
-    _externalField = nil;
-    if (!_sessionDirty)
-        return;
-    _sessionDirty = NO;
-    [self restartSession];
+    if (!_terminating)
+        [self restartSession];
 }
 
 /* ---- menus -------------------------------------------------------------------- */
@@ -381,6 +285,11 @@ static NSInteger machineIndex(const char *machineId)
     [appMenu addItemWithTitle:[@"About " stringByAppendingString:appName]
                        action:@selector(orderFrontStandardAboutPanel:)
                 keyEquivalent:@""];
+    [appMenu addItem:[NSMenuItem separatorItem]];
+
+    [appMenu addItem:[self item:@"Settings…"
+                         action:@selector(showSettings:)
+                            key:@","]];
     [appMenu addItem:[NSMenuItem separatorItem]];
 
     NSMenu *servicesMenu = [[NSMenu alloc] initWithTitle:@"Services"];
@@ -441,9 +350,6 @@ static NSInteger machineIndex(const char *machineId)
 
     NSMenuItem *fujiItem = [[NSMenuItem alloc] init];
     NSMenu *fuji = [[NSMenu alloc] initWithTitle:@"FujiNet"];
-    [fuji addItem:[self item:@"Preferences…"
-                      action:@selector(showFujiNetPrefs:)
-                         key:@","]];
     [fuji addItem:[self item:@"Configuration…"
                       action:@selector(showFujiNetConfig:)
                          key:@""]];
@@ -557,6 +463,8 @@ static NSInteger machineIndex(const char *machineId)
 - (void)applicationWillTerminate:(NSNotification *)note
 {
     (void)note;
+    _terminating = YES;
+    [_settings.window close];
     [_logTimer invalidate];
     [_display stop];
     if (_activity) {

@@ -203,14 +203,26 @@ say the FujiNet is external; use the other instance's own.
 
 # Preferences
 
+<!-- only: gnome kde windows -->
+
 The only preferences are FujiNet's. They apply by restarting the session when
 the window closes.
 
+<!-- end -->
+
 <!-- only: macos -->
 
-On a Mac this window is called **Settings** (⌘,).
+On a Mac this window is called **Settings** (⌘,), and has a pane for each of
+Machine and FujiNet. FujiNet's settings apply by restarting the session when the
+window closes.
 
 <!-- end -->
+
+<!-- context: prefs/Machine -->
+## Machine settings
+
+On a Mac, **Machine** in Settings is the Machine menu's choice of MSX, MSX2 or
+MSX2+ (see [Machines](#machines)). It applies at once (setting `machine`).
 
 <!-- context: prefs/FujiNet -->
 ## FujiNet settings
