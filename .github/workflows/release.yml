@@ -603,6 +603,11 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates gh zip
 
+      # A self-hosted runner keeps this job's folder: without this the last
+      # release's packages are uploaded with the new ones.
+      - name: Empty the folders of the last release
+        run: rm -rf artifacts release
+
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
